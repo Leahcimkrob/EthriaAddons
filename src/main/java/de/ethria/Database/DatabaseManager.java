@@ -23,8 +23,10 @@ public final class DatabaseManager {
     private final Main plugin;
     private String type;
     private String autoMessageType;
+    private String blockDataType;
     private FileConfiguration config;
     private FileConfiguration autoMessageConfig;
+    private FileConfiguration blockDataConfig;
     private final String serverName;
 
     public DatabaseManager(Main plugin) throws SQLException {
@@ -34,6 +36,8 @@ public final class DatabaseManager {
         this.type = config.getString("database.type", "sqlite").trim().toLowerCase(Locale.ROOT);
         this.autoMessageConfig = loadAutoMessageConfig();
         this.autoMessageType = autoMessageConfig.getString("database.type", "sqlite").trim().toLowerCase(Locale.ROOT);
+        this.blockDataConfig = loadBlockDataConfig();
+        this.blockDataType = blockDataConfig.getString("database.type", "sqlite").trim().toLowerCase(Locale.ROOT);
 
         if ("sqlite".equals(type)) {
             File file = new File(plugin.getDataFolder(), config.getString("database.sqlite.file", "holopanel.db"));
@@ -59,6 +63,13 @@ public final class DatabaseManager {
         } else {
             throw new IllegalArgumentException("Unsupported AutoMessage database type '" + autoMessageType + "'. Use sqlite or mysql.");
         }
+        if ("sqlite".equals(blockDataType)) {
+            File file = new File(plugin.getDataFolder(), blockDataConfig.getString("database.sqlite.file", "blockdatakeeper.db"));
+            File parent = file.getParentFile();
+            if (parent != null && !parent.isDirectory() && !parent.mkdirs()) throw new SQLException("Could not create SQLite directory: " + parent);
+            loadDriver("org.sqlite.JDBC");
+        } else if ("mysql".equals(blockDataType)) loadDriver("com.mysql.cj.jdbc.Driver");
+        else throw new IllegalArgumentException("Unsupported BlockDataKeeper database type '" + blockDataType + "'. Use sqlite or mysql.");
     }
 
     public void initialize() throws SQLException {
@@ -106,6 +117,53 @@ public final class DatabaseManager {
             ensureAutoMessageServerTables(connection);
         }
         plugin.getLogger().info("AutoMessage database is ready (" + autoMessageType + ").");
+    }
+
+    public void initializeBlockDataKeeper() throws SQLException {
+        try (Connection c = connectBlockData(); Statement s = c.createStatement()) {
+            s.executeUpdate("CREATE TABLE IF NOT EXISTS block_data (server_id VARCHAR(128) NOT NULL, world_name VARCHAR(128) NOT NULL, x INT NOT NULL, y INT NOT NULL, z INT NOT NULL, item_data TEXT NOT NULL, PRIMARY KEY (server_id, world_name, x, y, z))");
+            ensureBlockDataChunkColumns(c);
+        }
+    }
+
+    private void ensureBlockDataChunkColumns(Connection connection) throws SQLException {
+        for (String column : new String[]{"chunk_x", "chunk_z"}) {
+            boolean exists=false;
+            try (ResultSet columns=connection.getMetaData().getColumns(null,null,"block_data",column)) { exists=columns.next(); }
+            if (!exists) try (Statement statement=connection.createStatement()) { statement.execute("ALTER TABLE block_data ADD COLUMN " + column + " INT NOT NULL DEFAULT 0"); }
+        }
+        try (Statement statement=connection.createStatement()) {
+            statement.executeUpdate("UPDATE block_data SET chunk_x = CASE WHEN x >= 0 THEN x / 16 ELSE (x - 15) / 16 END, chunk_z = CASE WHEN z >= 0 THEN z / 16 ELSE (z - 15) / 16 END WHERE chunk_x = 0 AND chunk_z = 0 AND (x < 0 OR z < 0 OR x >= 16 OR z >= 16)");
+        }
+    }
+
+    public java.util.Map<String, String> loadBlockData(String server) throws SQLException {
+        java.util.Map<String, String> rows = new java.util.HashMap<>();
+        try (Connection c = connectBlockData(); PreparedStatement p = c.prepareStatement("SELECT world_name,x,y,z,item_data FROM block_data WHERE server_id=?")) {
+            p.setString(1, server); try (ResultSet r = p.executeQuery()) { while (r.next()) rows.put(r.getString(1)+":"+r.getInt(2)+":"+r.getInt(3)+":"+r.getInt(4), r.getString(5)); }
+        }
+        return rows;
+    }
+
+    public java.util.Map<String, java.util.List<int[]>> loadBlockDataChunks(String server) throws SQLException {
+        java.util.Map<String,java.util.List<int[]>> chunks=new java.util.HashMap<>();
+        try(Connection c=connectBlockData();PreparedStatement p=c.prepareStatement("SELECT world_name,chunk_x,chunk_z,x,y,z FROM block_data WHERE server_id=? ORDER BY world_name,chunk_x,chunk_z")) {
+            p.setString(1,server);try(ResultSet r=p.executeQuery()){while(r.next()){String key=r.getString(1)+":"+r.getInt(2)+":"+r.getInt(3);chunks.computeIfAbsent(key,k->new java.util.ArrayList<>()).add(new int[]{r.getInt(4),r.getInt(5),r.getInt(6)});}}
+        }
+        return chunks;
+    }
+
+    public void saveBlockData(String server, String world, int x, int y, int z, String item) throws SQLException {
+        String sql = "sqlite".equals(blockDataType) ? "INSERT OR REPLACE INTO block_data (server_id,world_name,x,y,z,chunk_x,chunk_z,item_data) VALUES (?,?,?,?,?,?,?,?)" : "INSERT INTO block_data (server_id,world_name,x,y,z,chunk_x,chunk_z,item_data) VALUES (?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE chunk_x=VALUES(chunk_x),chunk_z=VALUES(chunk_z),item_data=VALUES(item_data)";
+        try (Connection c=connectBlockData(); PreparedStatement p=c.prepareStatement(sql)) { p.setString(1,server);p.setString(2,world);p.setInt(3,x);p.setInt(4,y);p.setInt(5,z);p.setInt(6,Math.floorDiv(x,16));p.setInt(7,Math.floorDiv(z,16));p.setString(8,item);p.executeUpdate(); }
+    }
+    public void deleteBlockData(String server, String world, int x, int y, int z) throws SQLException {
+        try (Connection c=connectBlockData(); PreparedStatement p=c.prepareStatement("DELETE FROM block_data WHERE server_id=? AND world_name=? AND x=? AND y=? AND z=?")) { p.setString(1,server);p.setString(2,world);p.setInt(3,x);p.setInt(4,y);p.setInt(5,z);p.executeUpdate(); }
+    }
+    public void deleteBlockDataInRegion(String server, String world, int minX, int minY, int minZ, int maxX, int maxY, int maxZ) throws SQLException {
+        try (Connection c=connectBlockData(); PreparedStatement p=c.prepareStatement("DELETE FROM block_data WHERE server_id=? AND world_name=? AND x BETWEEN ? AND ? AND y BETWEEN ? AND ? AND z BETWEEN ? AND ?")) {
+            p.setString(1,server); p.setString(2,world); p.setInt(3,minX); p.setInt(4,maxX); p.setInt(5,minY); p.setInt(6,maxY); p.setInt(7,minZ); p.setInt(8,maxZ); p.executeUpdate();
+        }
     }
 
     private void createPositionsTable(Connection connection) throws SQLException {
@@ -271,6 +329,7 @@ public final class DatabaseManager {
         autoMessageConfig = loadAutoMessageConfig();
         type = config.getString("database.type", "sqlite").trim().toLowerCase(Locale.ROOT);
         autoMessageType = autoMessageConfig.getString("database.type", "sqlite").trim().toLowerCase(Locale.ROOT);
+        blockDataConfig = loadBlockDataConfig(); blockDataType = blockDataConfig.getString("database.type", "sqlite").trim().toLowerCase(Locale.ROOT);
     }
 
     public long createPanelName(String name) throws SQLException {
@@ -635,7 +694,19 @@ public final class DatabaseManager {
         return connectMySql(host, port, schema, autoMessageConfig);
     }
 
+    public String blockDataServerId() { return blockDataConfig.getString("server-id", serverName); }
+    private Connection connectBlockData() throws SQLException {
+        if ("sqlite".equals(blockDataType)) {
+            File file = new File(plugin.getDataFolder(), blockDataConfig.getString("database.sqlite.file", "blockdatakeeper.db"));
+            return DriverManager.getConnection("jdbc:sqlite:" + file.getAbsolutePath());
+        }
+        return connectMySql(blockDataConfig.getString("database.mysql.host", "localhost"), blockDataConfig.getInt("database.mysql.port",3306), blockDataConfig.getString("database.mysql.database","blockdatakeeper"), blockDataConfig);
+    }
+
     private Connection connectMySql(String host, int port, String schema, FileConfiguration selected) throws SQLException {
+        if (schema == null || !schema.matches("[A-Za-z0-9_$-]+")) {
+            throw new SQLException("Configured MySQL database name is invalid: " + schema);
+        }
         String credentials = "?useSSL=" + selected.getBoolean("database.mysql.useSSL", true) + "&serverTimezone=UTC";
         String user = selected.getString("database.mysql.username", "root");
         String password = selected.getString("database.mysql.password", "");
@@ -643,9 +714,6 @@ public final class DatabaseManager {
             return DriverManager.getConnection("jdbc:mysql://" + host + ":" + port + "/" + schema + credentials, user, password);
         } catch (SQLException firstFailure) {
             if (!isUnknownDatabase(firstFailure)) throw firstFailure;
-            if (schema == null || !schema.matches("[A-Za-z0-9_$-]+")) {
-                throw new SQLException("Configured MySQL database name is invalid: " + schema, firstFailure);
-            }
             try (Connection serverConnection = DriverManager.getConnection("jdbc:mysql://" + host + ":" + port + "/" + credentials, user, password);
                  Statement statement = serverConnection.createStatement()) {
                 statement.executeUpdate("CREATE DATABASE IF NOT EXISTS `" + schema + "`");
@@ -670,12 +738,16 @@ public final class DatabaseManager {
         String targetType = normalizeType(to);
         if (sourceType.equals(targetType)) throw new IllegalArgumentException("Source and target must differ.");
         boolean autoMessage = "automessage".equalsIgnoreCase(area);
-        FileConfiguration selected = autoMessage ? autoMessageConfig : config;
+        boolean blockData = "blockdatakeeper".equalsIgnoreCase(area);
+        FileConfiguration selected = autoMessage ? autoMessageConfig : blockData ? blockDataConfig : config;
         try (Connection source = connectFor(selected, sourceType);
              Connection target = connectFor(selected, targetType)) {
             target.setAutoCommit(false);
             try {
-                if (autoMessage) {
+                if (blockData) {
+                    try (Statement st=target.createStatement()) { st.executeUpdate("CREATE TABLE IF NOT EXISTS block_data (server_id VARCHAR(128) NOT NULL, world_name VARCHAR(128) NOT NULL, x INT NOT NULL, y INT NOT NULL, z INT NOT NULL, chunk_x INT NOT NULL DEFAULT 0, chunk_z INT NOT NULL DEFAULT 0, item_data TEXT NOT NULL, PRIMARY KEY (server_id, world_name, x, y, z))"); }
+                    copyTable(source,target,"block_data");
+                } else if (autoMessage) {
                     ensureAutoMessageTable(target, targetType);
                     mergeAutoMessages(source, target, targetType);
                 } else {
@@ -700,18 +772,19 @@ public final class DatabaseManager {
 
     private Connection connectFor(FileConfiguration selected, String type) throws SQLException {
         boolean autoMessage = selected == autoMessageConfig;
+        boolean blockData = selected == blockDataConfig;
         String selectedType = selected.getString("database.type", "sqlite").trim().toLowerCase(Locale.ROOT);
         if (!type.equals(selectedType)) {
             // Conversion source/target intentionally uses the same area's stored credentials.
         }
         if ("sqlite".equals(type)) {
-            String fallback = autoMessage ? "automessage.db" : "holopanel.db";
+            String fallback = autoMessage ? "automessage.db" : blockData ? "blockdatakeeper.db" : "holopanel.db";
             File file = new File(plugin.getDataFolder(), selected.getString("database.sqlite.file", fallback));
             File parent = file.getParentFile();
             if (parent != null && !parent.isDirectory() && !parent.mkdirs()) throw new SQLException("Could not create SQLite directory: " + parent);
             return DriverManager.getConnection("jdbc:sqlite:" + file.getAbsolutePath());
         }
-        String schema = autoMessage ? "automessage" : "holopanel";
+        String schema = autoMessage ? "automessage" : blockData ? "blockdatakeeper" : "holopanel";
         return connectMySql(selected.getString("database.mysql.host", "localhost"),
                 selected.getInt("database.mysql.port", 3306), selected.getString("database.mysql.database", schema), selected);
     }
@@ -835,6 +908,7 @@ public final class DatabaseManager {
         File file = new File(plugin.getDataFolder(), "Addons/AutoMesssage/automessage.yml");
         return YamlDefaults.loadAndUpdate(plugin, "Addons/AutoMesssage/automessage.yml", file);
     }
+    private FileConfiguration loadBlockDataConfig() { return YamlDefaults.loadAndUpdate(plugin, "Addons/blockdatakeeper.yml", new File(plugin.getDataFolder(), "Addons/blockdatakeeper.yml")); }
 
     private void loadDriver(String className) throws SQLException {
         try {

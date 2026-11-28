@@ -11,6 +11,7 @@ LocateBiome: true
 HoloPanel: true
 AutoMessage: true
 ViewNBT: true
+BlockDataKeeper: true
 
 # PlotSquared-Prüfung für den Dragon-Egg-Schneider.
 PlotSquaredCheck: true

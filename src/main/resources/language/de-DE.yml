@@ -4,6 +4,15 @@ command:
   usage: "<yellow>Verwendung: /<label> create <Name>"
   created: "<green>Der Name <yellow><name></yellow> wurde gespeichert. Du kannst ihn im HoloPanel-Editor bearbeiten."
 
+blockdatakeeper:
+  check:
+    no-permission: "<red>Du hast keine Berechtigung für diesen Befehl."
+    usage: "<yellow>Verwendung: /blockdatakeeper check <all|chunk>"
+    player-only: "<red>Der Chunk-Modus kann nur von Spielern verwendet werden."
+    started: "<yellow>BlockDataKeeper-Prüfung gestartet."
+    failed: "<red>BlockDataKeeper-Prüfung fehlgeschlagen: <error>"
+    completed: "<green>Prüfung abgeschlossen. Ungültige DB-Einträge gelöscht: <deleted>. Positionen geprüft: <checked>, Fehler/übersprungen: <failed>."
+
 viewnbt:
   player-only: "<red>Dieser Befehl kann nur von Spielern ausgeführt werden."
   no-item: "<red>Halte ein Item in der Haupthand."

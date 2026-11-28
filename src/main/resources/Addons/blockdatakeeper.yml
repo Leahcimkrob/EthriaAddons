@@ -1,0 +1,14 @@
+database:
+  # Datenbank für BlockDataKeeper. Unterstützte Typen: sqlite, mysql.
+  type: sqlite
+  sqlite:
+    # SQLite-Datei relativ zum Plugin-Datenordner.
+    file: blockdatakeeper.db
+  mysql:
+    # MySQL-Verbindungsdaten (nur bei type: mysql verwendet).
+    host: localhost
+    port: 3306
+    database: blockdatakeeper
+    username: root
+    password: ""
+    useSSL: true

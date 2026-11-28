@@ -3,6 +3,15 @@ command:
   player-only: "<red>This command can only be used by players."
   usage: "<yellow>Usage: /<label> create <Name>"
   created: "<green>The name <yellow><name></yellow> has been saved. You can edit it in the HoloPanel editor."
+
+blockdatakeeper:
+  check:
+    no-permission: "<red>You do not have permission to use this command."
+    usage: "<yellow>Usage: /blockdatakeeper check <all|chunk>"
+    player-only: "<red>Chunk mode can only be used by players."
+    started: "<yellow>BlockDataKeeper check started."
+    failed: "<red>BlockDataKeeper check failed: <error>"
+    completed: "<green>Check complete. Invalid database entries deleted: <deleted>. Positions checked: <checked>, failed/skipped: <failed>."
   create-failed: "<red>The HoloPanel could not be created. Check the console for details."
 
 viewnbt:
