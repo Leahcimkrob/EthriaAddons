@@ -6,6 +6,7 @@ import org.bukkit.block.Block;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.BlockBreakEvent;
+import org.bukkit.event.block.BlockDropItemEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.entity.EntityPlaceEvent;
 import org.bukkit.event.hanging.HangingPlaceEvent;
@@ -211,15 +212,48 @@ public final class BlockDataKeeperListener implements Listener {
         try {
             ItemStack saved=ItemStack.deserializeBytes(Base64.getDecoder().decode(data));
             if (saved.getType() == b.getType()) {
-                saved.setAmount(1);
-                e.setDropItems(false);
-                b.getWorld().dropItemNaturally(b.getLocation(), saved);
+                if (b.getState() instanceof org.bukkit.block.ShulkerBox) {
+                    // Let Bukkit create the shulker drop from its live block state so its
+                    // inventory contents are preserved. Metadata is applied in BlockDropItemEvent.
+                } else {
+                    saved.setAmount(1);
+                    e.setDropItems(false);
+                    b.getWorld().dropItemNaturally(b.getLocation(), saved);
+                }
             }
         } catch (IllegalArgumentException exception) {
             plugin.getLogger().warning("Could not restore broken block item data: "+exception.getMessage());
         }
         cache.remove(k);
         synchronized(locks.computeIfAbsent(k,x->new Object())) { worker.execute(() -> { try { db.deleteBlockData(server,b.getWorld().getName(),b.getX(),b.getY(),b.getZ()); } catch(Exception ex){plugin.getLogger().warning("BlockDataKeeper delete failed: "+ex.getMessage());} }); }
+    }
+
+    @EventHandler(ignoreCancelled=true)
+    public void restoreShulkerDrop(BlockDropItemEvent event) {
+        Block block = event.getBlock();
+        if (!(block.getState() instanceof org.bukkit.block.ShulkerBox)) return;
+        String data = cache.get(key(block));
+        if (data == null) return;
+        try {
+            ItemStack saved = ItemStack.deserializeBytes(Base64.getDecoder().decode(data));
+            if (saved.getType() != block.getType()) return;
+            org.bukkit.inventory.meta.ItemMeta savedMeta = saved.getItemMeta();
+            for (org.bukkit.entity.Item droppedEntity : event.getItems()) {
+                ItemStack dropped = droppedEntity.getItemStack();
+                if (dropped.getType() != block.getType()) continue;
+                org.bukkit.inventory.meta.ItemMeta dropMeta = dropped.getItemMeta();
+                if (savedMeta != null && dropMeta != null) {
+                    dropMeta.displayName(savedMeta.hasCustomName() ? savedMeta.displayName() : null);
+                    dropMeta.itemName(savedMeta.hasItemName() ? savedMeta.itemName() : null);
+                    dropMeta.lore(savedMeta.hasLore() ? savedMeta.lore() : null);
+                    dropped.setItemMeta(dropMeta);
+                    droppedEntity.setItemStack(dropped);
+                }
+                break;
+            }
+        } catch (IllegalArgumentException exception) {
+            plugin.getLogger().warning("Could not restore shulker metadata: " + exception.getMessage());
+        }
     }
 
     @EventHandler(ignoreCancelled=true)
@@ -230,7 +264,6 @@ public final class BlockDataKeeperListener implements Listener {
     private boolean hasItemComponentsToPreserve(ItemStack item) {
         if (item == null || item.getType().isAir() || !item.hasItemMeta()) return false;
         var meta = item.getItemMeta();
-        if (meta instanceof org.bukkit.inventory.meta.BlockStateMeta) return true;
         return meta.hasCustomName() || meta.hasItemName() || meta.hasLore();
     }
 
