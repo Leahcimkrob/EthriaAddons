@@ -173,6 +173,8 @@ public final class BlockDataKeeperListener implements Listener {
                     target.displayName(source.hasCustomName() ? source.displayName() : null);
                     target.itemName(source.hasItemName() ? source.itemName() : null);
                     target.lore(source.hasLore() ? source.lore() : null);
+                    copyDyedColor(source, target);
+                    copyEnchantments(source, target);
                     generated.setItemMeta(target);
                     nearby.get().setItemStack(generated);
                 }
@@ -246,6 +248,8 @@ public final class BlockDataKeeperListener implements Listener {
                     dropMeta.displayName(savedMeta.hasCustomName() ? savedMeta.displayName() : null);
                     dropMeta.itemName(savedMeta.hasItemName() ? savedMeta.itemName() : null);
                     dropMeta.lore(savedMeta.hasLore() ? savedMeta.lore() : null);
+                    copyDyedColor(savedMeta, dropMeta);
+                    copyEnchantments(savedMeta, dropMeta);
                     dropped.setItemMeta(dropMeta);
                     droppedEntity.setItemStack(dropped);
                 }
@@ -264,7 +268,24 @@ public final class BlockDataKeeperListener implements Listener {
     private boolean hasItemComponentsToPreserve(ItemStack item) {
         if (item == null || item.getType().isAir() || !item.hasItemMeta()) return false;
         var meta = item.getItemMeta();
-        return meta.hasCustomName() || meta.hasItemName() || meta.hasLore();
+        return meta.hasCustomName() || meta.hasItemName() || meta.hasLore()
+                || meta.hasEnchants() || meta.hasEnchantmentGlintOverride();
+    }
+
+    private void copyDyedColor(org.bukkit.inventory.meta.ItemMeta source, org.bukkit.inventory.meta.ItemMeta target) {
+        if (source instanceof org.bukkit.inventory.meta.LeatherArmorMeta sourceColor
+                && target instanceof org.bukkit.inventory.meta.LeatherArmorMeta targetColor) {
+            targetColor.setColor(sourceColor.getColor());
+        }
+    }
+
+    private void copyEnchantments(org.bukkit.inventory.meta.ItemMeta source, org.bukkit.inventory.meta.ItemMeta target) {
+        // Merge enchantments instead of replacing the target meta. ItemsAdder drops can
+        // carry their own custom components and enchantments that must remain untouched.
+        source.getEnchants().forEach((enchantment, level) -> target.addEnchant(enchantment, level, true));
+        if (source.hasEnchantmentGlintOverride()) {
+            target.setEnchantmentGlintOverride(source.getEnchantmentGlintOverride());
+        }
     }
 
 }

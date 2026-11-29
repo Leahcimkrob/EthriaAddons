@@ -300,6 +300,11 @@ public final class ViewNbtCommand implements CommandExecutor, TabCompleter, List
     }
 
     private void show(Player player, String text, Component title) {
+        int copyBytes = text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+        boolean canCopyDirectly = copyBytes <= 30_000;
+        plugin.getLogger().info("[ViewNBT] Clipboard size check for " + player.getName()
+                + ": " + copyBytes + " UTF-8 bytes; limit=30000; result="
+                + (canCopyDirectly ? "DIRECT_COPY" : "MANUAL_COPY_REQUIRED"));
         Dialog dialog = Dialog.create(builder -> builder.empty()
                 .base(DialogBase.builder(title)
                         .inputs(List.of(io.papermc.paper.registry.data.dialog.input.DialogInput.text(
@@ -308,15 +313,17 @@ public final class ViewNbtCommand implements CommandExecutor, TabCompleter, List
                                 io.papermc.paper.registry.data.dialog.input.TextDialogInput.MultilineOptions.create(null, 400))))
                         .canCloseWithEscape(true).build())
                 .type(DialogType.confirmation(
-                        ActionButton.create(language.message("viewnbt.copy"), null, 150,
-                                DialogAction.customClick((response, audience) -> {
-                                    if (audience instanceof Player clicker) {
-                                        clicker.sendMessage(language.message("viewnbt.copied"));
-                                    }
-                                }, ClickCallback.Options.builder().uses(1).build())),
+                        ActionButton.builder(language.message("viewnbt.copy"))
+                                .width(150)
+                                .tooltip(canCopyDirectly ? language.message("viewnbt.copy-tooltip")
+                                        : language.message("viewnbt.too-large"))
+                                .action(canCopyDirectly
+                                        ? DialogAction.staticAction(net.kyori.adventure.text.event.ClickEvent.copyToClipboard(text))
+                                        : DialogAction.staticAction(net.kyori.adventure.text.event.ClickEvent.callback(audience -> {})))
+                                .build(),
                         ActionButton.create(language.message("viewnbt.close"), null, 150,
-                                DialogAction.customClick((response, audience) -> {},
-                                        ClickCallback.Options.builder().uses(1).build())))));
+                                DialogAction.staticAction(net.kyori.adventure.text.event.ClickEvent.callback(audience -> {}))))));
         player.showDialog(dialog);
     }
+
 }
