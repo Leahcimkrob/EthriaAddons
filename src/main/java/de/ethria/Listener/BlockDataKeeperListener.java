@@ -214,9 +214,9 @@ public final class BlockDataKeeperListener implements Listener {
         try {
             ItemStack saved=ItemStack.deserializeBytes(Base64.getDecoder().decode(data));
             if (saved.getType() == b.getType()) {
-                if (b.getState() instanceof org.bukkit.block.ShulkerBox) {
-                    // Let Bukkit create the shulker drop from its live block state so its
-                    // inventory contents are preserved. Metadata is applied in BlockDropItemEvent.
+                if (b.getState() instanceof org.bukkit.block.Container) {
+                    // Keep vanilla's drop handling for every container. In particular,
+                    // shulkers must be dropped from their live block state to retain contents.
                 } else {
                     saved.setAmount(1);
                     e.setDropItems(false);
@@ -231,9 +231,9 @@ public final class BlockDataKeeperListener implements Listener {
     }
 
     @EventHandler(ignoreCancelled=true)
-    public void restoreShulkerDrop(BlockDropItemEvent event) {
+    public void restoreContainerDrop(BlockDropItemEvent event) {
         Block block = event.getBlock();
-        if (!(block.getState() instanceof org.bukkit.block.ShulkerBox)) return;
+        if (!(block.getState() instanceof org.bukkit.block.Container)) return;
         String data = cache.get(key(block));
         if (data == null) return;
         try {
@@ -256,7 +256,7 @@ public final class BlockDataKeeperListener implements Listener {
                 break;
             }
         } catch (IllegalArgumentException exception) {
-            plugin.getLogger().warning("Could not restore shulker metadata: " + exception.getMessage());
+            plugin.getLogger().warning("Could not restore container metadata: " + exception.getMessage());
         }
     }
 
